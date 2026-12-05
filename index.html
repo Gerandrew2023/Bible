@@ -30,7 +30,7 @@ body.mode-kanji ruby rt{display:none}
 body.mode-hira ruby{display:inline}
 body.mode-hira ruby .k{display:none}
 body.mode-hira ruby rt{display:inline;font-size:inherit;color:inherit;user-select:auto}
-.line{cursor:pointer;transition:opacity .15s,background .15s}
+.line{transition:opacity .15s,background .15s}
 .line.pinned{background:#fff6d6;box-shadow:inset 4px 0 0 var(--accent)}
 body.dim .line:not(.pinned){opacity:.3}
 #bar{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;box-shadow:0 2px 6px rgba(20,35,45,.08)}
@@ -41,6 +41,13 @@ body.dim .line:not(.pinned){opacity:.3}
 #bar .lone{border:1px solid var(--accent);border-radius:8px}
 #hint{flex-basis:100%;text-align:center;font-size:.78rem;color:var(--muted);margin:0}
 @media print{#bar{display:none}.line.pinned{background:none;box-shadow:none}body.dim .line{opacity:1}}
+#prog{flex-basis:100%;display:flex;align-items:center;gap:10px}
+#track{position:relative;flex:1;height:12px;background:#e3e7eb;border-radius:6px;overflow:hidden;cursor:pointer}
+#far{position:absolute;left:0;top:0;bottom:0;width:0;background:#a9c3d1}
+#cur{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--accent)}
+#ptxt{font-size:.8rem;color:var(--ink);white-space:nowrap;min-width:9.5em;text-align:right;font-variant-numeric:tabular-nums}
+#sec{flex-basis:100%;text-align:center;font-size:.78rem;color:var(--accent);margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media print{#prog,#sec{display:none}}
 </style>
 </head>
 <body>
@@ -53,8 +60,9 @@ body.dim .line:not(.pinned){opacity:.3}
 <div id="bar">
 <div class="grp" role="group" aria-label="Reading mode"><button data-mode="kanji" class="on">漢字</button><button data-mode="furi">ふりがな</button><button data-mode="hira">ひらがな</button></div>
 <div class="grp" role="group" aria-label="Focus line"><button id="prev" title="Previous line (k)">▲</button><button id="next" title="Next line (j)">▼</button></div>
-<button id="dim" class="lone" title="Dim all other lines">Focus</button>
-<p id="hint">Tap a line to pin it. Switching modes keeps the pinned line exactly where it is on screen.</p>
+<div id="prog"><div id="track" title="Tap to jump"><div id="far"></div><div id="cur"></div></div><span id="ptxt"></span></div>
+<p id="sec"></p>
+<p id="hint">The highlighted line follows your scroll. Switching modes keeps it exactly where it is on screen.</p>
 </div>
 <main>
 <section><h2>GOD, HOW MUCH LONGER?</h2>
@@ -238,9 +246,8 @@ body.dim .line:not(.pinned){opacity:.3}
 var body=document.body,bar=document.getElementById('bar'),lines=[].slice.call(document.querySelectorAll('.line')),pinned=null;
 function refY(){return bar.offsetHeight+(innerHeight-bar.offsetHeight)*0.3}
 function anchor(){
-  if(pinned){var r=pinned.getBoundingClientRect();if(r.bottom>bar.offsetHeight&&r.top<innerHeight)return pinned}
   var y=refY();
-  for(var i=0;i<lines.length;i++){if(lines[i].getBoundingClientRect().bottom>y)return lines[i]}
+  for(var i=0;i<lines.length;i++){if(lines[i].getBoundingClientRect().top>y)return lines[Math.max(0,i-1)]}
   return lines[lines.length-1];
 }
 function keep(fn){
@@ -261,26 +268,13 @@ function pin(el){
   pinned=el;if(el)el.classList.add('pinned');
 }
 function move(dir){
-  if(!pinned){pin(anchor());return}
-  var i=lines.indexOf(pinned),n=lines[i+dir];if(!n)return;
-  var t=pinned.getBoundingClientRect().top;
-  var off=pinned.getBoundingClientRect().bottom<bar.offsetHeight||t>innerHeight?null:t;
-  pin(n);
-  var nt=n.getBoundingClientRect().top;
-  window.scrollBy({top:nt-(off===null?refY():off),left:0,behavior:'instant'});
+  var i=Math.min(N-1,Math.max(0,lines.indexOf(anchor())+dir));
+  window.scrollBy({top:lines[i].getBoundingClientRect().top-refY()+1,left:0,behavior:'instant'});
+  sched();
 }
 document.querySelectorAll('[data-mode]').forEach(function(b){b.addEventListener('click',function(){setMode(b.dataset.mode)})});
 document.getElementById('prev').addEventListener('click',function(){move(-1)});
 document.getElementById('next').addEventListener('click',function(){move(1)});
-document.getElementById('dim').addEventListener('click',function(){
-  if(!pinned)pin(anchor());
-  body.classList.toggle('dim');this.classList.toggle('on',body.classList.contains('dim'));
-});
-lines.forEach(function(l){l.addEventListener('click',function(){
-  if(String(getSelection()))return;
-  pin(pinned===l?null:l);
-  if(!pinned&&body.classList.contains('dim')){body.classList.remove('dim');document.getElementById('dim').classList.remove('on')}
-})});
 document.addEventListener('keydown',function(e){
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   if(e.key==='j')move(1);else if(e.key==='k')move(-1);
@@ -290,6 +284,25 @@ var m='kanji';try{m=localStorage.getItem('jpmode')||'kanji'}catch(e){}
 if(!/^(kanji|furi|hira)$/.test(m))m='kanji';
 body.className='mode-'+m;
 [].forEach.call(document.querySelectorAll('[data-mode]'),function(b){b.classList.toggle('on',b.dataset.mode===m)});
+
+var N=lines.length,far=-1,track=document.getElementById('track'),ptxt=document.getElementById('ptxt'),secEl=document.getElementById('sec'),curEl=document.getElementById('cur'),farEl=document.getElementById('far'),raf=0;
+try{far=parseInt(localStorage.getItem('jpfar'),10);if(isNaN(far))far=-1}catch(e){}
+function idx(){return lines.indexOf(anchor())}
+function paint(){
+  raf=0;var i=idx();if(lines[i]!==pinned)pin(lines[i]);
+  if(i>far){far=i;try{localStorage.setItem('jpfar',far)}catch(e){}}
+  curEl.style.width=((i+1)/N*100)+'%';farEl.style.width=((far+1)/N*100)+'%';
+  ptxt.textContent='Line '+(i+1)+' / '+N+' · '+Math.round((i+1)/N*100)+'%';
+  var h=lines[i].parentNode.querySelector('h2');secEl.textContent=h?h.textContent:'';
+}
+function sched(){if(!raf)raf=requestAnimationFrame(paint)}
+addEventListener('scroll',sched,{passive:true});addEventListener('resize',sched);
+track.addEventListener('click',function(e){
+  var r=track.getBoundingClientRect(),i=Math.min(N-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*N)));
+  var l=lines[i];window.scrollBy({top:l.getBoundingClientRect().top-refY(),left:0,behavior:'instant'});
+});
+document.getElementById('prev').addEventListener('click',sched);document.getElementById('next').addEventListener('click',sched);
+paint();
 })();
 </script>
 </body>
